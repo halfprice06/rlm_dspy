@@ -1,3 +1,7 @@
 openai
-dotenv
+anthropic
+python-dotenv
 rich
+dspy-ai
+pydantic
+reportlab

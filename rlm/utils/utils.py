@@ -2,8 +2,18 @@
 Utility functions for the RLM REPL Client.
 """
 
+from dataclasses import dataclass
 import re
 from typing import List, Dict, Optional, Tuple, Any
+
+
+@dataclass
+class FinalAnswerMatch:
+    """Parsed information about a FINAL or FINAL_VAR declaration."""
+
+    answer_type: str
+    content: str
+    variable_name: Optional[str] = None
 
 def find_code_blocks(text: str) -> List[str]:
     """
@@ -19,22 +29,23 @@ def find_code_blocks(text: str) -> List[str]:
     
     return results
 
-def find_final_answer(text: str) -> Optional[Tuple[str, str]]:
-    """
-    Find FINAL(...) or FINAL_VAR(...) statement in response and return (type, content).
-    Returns None if neither pattern is found.
-    """
+def find_final_answer(text: str) -> Optional[FinalAnswerMatch]:
+    """Find FINAL or FINAL_VAR statement in a model response."""
+    trimmed = text.rstrip()
+
     # Check for FINAL_VAR pattern first - must be at start of line
     final_var_pattern = r'^\s*FINAL_VAR\((.*?)\)'
-    match = re.search(final_var_pattern, text, re.MULTILINE | re.DOTALL)
+    match = re.search(final_var_pattern, trimmed, re.MULTILINE | re.DOTALL)
     if match:
-        return ('FINAL_VAR', match.group(1).strip())
+        content = match.group(1).strip()
+        variable_name = content.strip().strip('"').strip("'").strip('\n').strip('\r')
+        return FinalAnswerMatch('FINAL_VAR', content, variable_name)
     
     # Check for FINAL pattern - must be at start of line
     final_pattern = r'^\s*FINAL\((.*?)\)'
-    match = re.search(final_pattern, text, re.MULTILINE | re.DOTALL)
+    match = re.search(final_pattern, trimmed, re.MULTILINE | re.DOTALL)
     if match:
-        return ('FINAL', match.group(1).strip())
+        return FinalAnswerMatch('FINAL', match.group(1).strip())
     
     return None
 
@@ -180,36 +191,36 @@ def process_code_execution(
     
     return messages
 
-def check_for_final_answer(response: str, repl_env, logger) -> Optional[str]:
+def check_for_final_answer(
+    response: str,
+    repl_env,
+    logger,
+) -> Optional[Tuple[str, str, Optional[str], Optional[Any]]]:
     """Check if response contains a final answer."""
-    result = find_final_answer(response)
-    if result is None:
+
+    match = find_final_answer(response)
+    if match is None:
         return None
+
+    if match.answer_type == 'FINAL':
+        return match.answer_type, match.content, None, match.content
     
-    answer_type, content = result
-    
-    if answer_type == 'FINAL':
-        return content
-    elif answer_type == 'FINAL_VAR':
-        # Get the variable directly from the REPL environment
+    if match.answer_type == 'FINAL_VAR' and match.variable_name:
+        variable_name = match.variable_name
         try:
-            # Strip spaces, quotes, and newlines from variable name
-            variable_name = content.strip().strip('"').strip("'").strip('\n').strip('\r')
-            
-            # Check if variable exists in the REPL environment's locals
             if variable_name in repl_env.locals:
                 variable_value = repl_env.locals[variable_name]
-                return str(variable_value)
-            else:
-                error_msg = f"Variable '{variable_name}' not found in REPL environment"
-                logger.log_tool_execution("FINAL_VAR", error_msg)
-                return None
-        except Exception as e:
-            error_msg = f"Error retrieving variable '{variable_name}': {str(e)}"
-            print('ERROR MESSAGE', error_msg)
+                return match.answer_type, match.content, variable_name, variable_value
+
+            error_msg = f"Variable '{variable_name}' not found in REPL environment"
             logger.log_tool_execution("FINAL_VAR", error_msg)
             return None
-    
+
+        except Exception as exc:
+            error_msg = f"Error retrieving variable '{variable_name}': {exc}"
+            logger.log_tool_execution("FINAL_VAR", error_msg)
+            return None
+
     return None
 
 def convert_context_for_repl(context):

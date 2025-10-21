@@ -1,0 +1,1 @@
+"""Headnotes PDF generation example."""

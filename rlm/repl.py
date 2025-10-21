@@ -7,7 +7,7 @@ import os
 import time
 from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import Optional
+from typing import Any, Iterable, Optional
 
 from rlm import RLM
 
@@ -15,29 +15,33 @@ from rlm import RLM
 class Sub_RLM(RLM):
     """Recursive LLM client for REPL environment with fixed configuration."""
     
-    def __init__(self, model: str = "gpt-5"):
+    def __init__(self, model: str = "gpt-5", provider: str = "openai", **llm_kwargs):
         # Configuration - model can be specified
-        self.api_key = os.getenv("OPENAI_API_KEY")
-        if not self.api_key:
-            raise ValueError("OPENAI_API_KEY environment variable is required")
-        
+        self.provider = provider
+        env_var = "OPENAI_API_KEY" if provider == "openai" else "ANTHROPIC_API_KEY"
+        api_key = os.getenv(env_var)
+        if not api_key:
+            raise ValueError(f"{env_var} environment variable is required")
+
         self.model = model
 
-        # Initialize OpenAI client
-        from rlm.utils.llm import OpenAIClient
-        self.client = OpenAIClient(api_key=self.api_key, model=model)
+        # Initialize provider client
+        from rlm.utils.clients import create_llm_client
+
+        stream = llm_kwargs.pop("stream", None)
+        extra_kwargs = {**llm_kwargs}
+        if stream is not None:
+            extra_kwargs["stream"] = stream
+        self.client = create_llm_client(provider=provider, model=model, api_key=api_key, **extra_kwargs)
         
     
-    def completion(self, prompt) -> str:
+    def completion(self, prompt: Iterable[dict[str, str]] | str) -> str:
         """
         Simple LM query for sub-LM call.
         """
         try:
             # Handle both string and dictionary/list inputs
-            response = self.client.completion(
-                messages=prompt,
-                timeout=300
-            )
+            response = self.client.completion(messages=prompt, max_tokens=3000)
             
             return response
                 
@@ -72,9 +76,12 @@ class REPLEnv:
     def __init__(
         self,
         recursive_model: str = "gpt-5-mini",
+        recursive_provider: str = "openai",
         context_json: Optional[dict | list] = None,
         context_str: Optional[str] = None,
         setup_code: str = None,
+        initial_locals: Optional[dict] = None,
+        llm_kwargs: Optional[dict[str, Any]] = None,
     ):
         # Store the original working directory
         self.original_cwd = os.getcwd()
@@ -84,7 +91,7 @@ class REPLEnv:
 
 
         # Initialize minimal RLM / LM client. Change this to support more depths.
-        self.sub_rlm: RLM = Sub_RLM(model=recursive_model)
+        self.sub_rlm: RLM = Sub_RLM(model=recursive_model, provider=recursive_provider, **(llm_kwargs or {}))
         
         # Create safe globals with only string-safe built-ins
         self.globals = {
@@ -159,12 +166,17 @@ class REPLEnv:
                 'locals': None,  # Block locals access
             }
         }
-        self.locals = {}
+        self.locals = dict(initial_locals) if initial_locals else {}
         self._lock = threading.Lock()
         self.stdout_buffer = io.StringIO()
         self.stderr_buffer = io.StringIO()
 
         self.load_context(context_json, context_str)
+
+        if initial_locals:
+            for key, value in initial_locals.items():
+                if key not in self.globals:
+                    self.locals[key] = value
         
         def llm_query(prompt: str) -> str:
             """Query the LLM with the given prompt."""

@@ -1,5 +1,8 @@
-from rlm.rlm_repl import RLM_REPL
+from __future__ import annotations
+
 import random
+
+from rlm.rlm_repl import RLM_REPL, RLMResult
 
 def generate_massive_context(num_lines: int = 1_000_000, answer: str = "1298418") -> str:
     print("Generating massive context with 1M lines...")
@@ -27,14 +30,24 @@ def main():
     context = generate_massive_context(num_lines=1_000_000, answer=answer)
 
     rlm = RLM_REPL(
-        model="gpt-5-nano",
-        recursive_model="gpt-5",
+        model="claude-sonnet-4-5-20250929",
+        recursive_model="claude-sonnet-4-5-20250929",
+        provider="anthropic",
+        recursive_provider="anthropic",
         enable_logging=True,
-        max_iterations=10
+        max_iterations=10,
+        stream=True,
     )
     query = "I'm looking for a magic number. What is it?"
-    result = rlm.completion(context=context, query=query)
-    print(f"Result: {result}. Expected: {answer}")
+    result: RLMResult = rlm.completion(context=context, query=query)
+
+    if result.final_var_name:
+        print(
+            "Structured result returned: "
+            f"{result.final_var_name} -> {result.final_var_value}"
+        )
+
+    print(f"Result: {result.final_text}. Expected: {answer}")
 
 if __name__ == "__main__":
     main()
